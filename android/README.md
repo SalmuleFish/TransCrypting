@@ -5,9 +5,9 @@ Grabadora nativa con transcripción local en español mediante Nemotron Labs Uni
 ## Uso
 
 1. Instala la APK en un dispositivo ARM64 con Android 8.0 o posterior.
-2. Abre **Recursos** y pulsa **Descargar modelo**. La descarga inicial requiere internet y ocupa aproximadamente 672 MB. Puedes grabar antes de descargarlo.
+2. Abre **Recursos** y pulsa **Descargar modelo**. La descarga inicial requiere internet y ocupa aproximadamente 672 MB. Si una versión compatible de PixelBoard ya tiene Nemotron, TransCrypting lo usa desde esa app. Puedes grabar antes de descargarlo.
 3. Pulsa **Grabar con micrófono** y concede el permiso de micrófono. En la pantalla de grabación puedes ver el tiempo y el nivel del micrófono, pausar y reanudar. Si la app pasa a segundo plano, se detiene y guarda la grabación.
-4. Pulsa **Guardar** para abrir el detalle. La transcripción empieza automáticamente si el modelo está instalado.
+4. Pulsa **Guardar** para abrir el detalle. La transcripción empieza automáticamente si el modelo está disponible.
 5. Abre una grabación de la biblioteca y cambia entre **Audio**, **Transcripción** y **Chat** desde el detalle. Puedes ver la forma de onda, reproducir el audio, copiar la transcripción o eliminar la grabación.
 6. Usa **Importar audio** en la biblioteca o elige **TransCrypting** en el menú **Compartir** de Android. Al terminar la importación puedes escuchar el audio mientras se transcribe.
 7. Para personalizar el color de acento, abre **Tema** desde la biblioteca.

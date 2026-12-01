@@ -3,12 +3,25 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" />
 
+    <queries>
+        <package android:name="com.akshaykadam.pixelboard" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_app"
         android:label="TransCrypting"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
+        <service
+            android:name=".NemotronDictationService"
+            android:exported="true"
+            android:label="Nemotron local"
+            android:permission="android.permission.RECORD_AUDIO" />
+        <provider
+            android:name=".NemotronDictationService$Status"
+            android:authorities="app.transcrypting.mobile.nemotron"
+            android:exported="true" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout"

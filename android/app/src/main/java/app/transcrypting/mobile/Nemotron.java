@@ -21,8 +21,13 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 final class Nemotron {
+    static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static Nemotron shared;
+
     interface Progress {
         void update(int percent);
     }
@@ -57,7 +62,12 @@ final class Nemotron {
     private final File directory;
     private volatile OfflineRecognizer recognizer;
 
-    Nemotron(File filesDir) {
+    static synchronized Nemotron getInstance(File filesDir) {
+        if (shared == null) shared = new Nemotron(filesDir);
+        return shared;
+    }
+
+    private Nemotron(File filesDir) {
         directory = new File(filesDir, "nemotron-es-7691099");
     }
 

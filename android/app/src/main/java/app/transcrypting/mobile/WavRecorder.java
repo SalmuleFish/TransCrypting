@@ -103,7 +103,7 @@ final class WavRecorder {
         }
     }
 
-    private static byte[] header(long bytes) {
+    static byte[] header(long bytes) {
         return ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
                 .put(new byte[]{'R', 'I', 'F', 'F'}).putInt((int) (bytes + 36))
                 .put(new byte[]{'W', 'A', 'V', 'E', 'f', 'm', 't', ' '}).putInt(16)

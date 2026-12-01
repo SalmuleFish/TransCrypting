@@ -91,8 +91,7 @@ public final class MainActivity extends Activity {
     private static final Locale SPANISH = Locale.forLanguageTag("es-MX");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy", SPANISH);
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", SPANISH);
-    private static final ExecutorService MODEL_WORKER = Executors.newSingleThreadExecutor();
-    private static Nemotron model;
+    private Nemotron model;
 
     private enum State { IDLE, DOWNLOADING, RECORDING, SAVING, IMPORTING, TRANSCRIBING }
     private enum Page { LIBRARY, CAPTURE, RECORDING, RESOURCES }
@@ -189,7 +188,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         accentIndex = Math.max(0, Math.min(ACCENTS.length - 1, getPreferences(MODE_PRIVATE).getInt("accent", 0)));
         accent = ACCENTS[accentIndex];
-        if (model == null) model = new Nemotron(getFilesDir());
+        model = Nemotron.getInstance(getFilesDir());
         recordings = new File(getFilesDir(), "recordings");
         createScreen();
 
@@ -910,7 +909,7 @@ public final class MainActivity extends Activity {
                     finishOperation("", false);
                     if (librarySearch.length() > 0) librarySearch.setText("");
                     openRecording(wav);
-                    if (model.installed()) transcribeSelected();
+                    transcribeSelected();
                 });
             } catch (IOException | RuntimeException error) {
                 post(() -> finishOperation(message(error, "No se pudo importar el audio."), true));
@@ -940,7 +939,7 @@ public final class MainActivity extends Activity {
         if (!model.installed() || model.loaded()) return;
         modelPreloading = true;
         refreshModel();
-        MODEL_WORKER.execute(() -> {
+        Nemotron.WORKER.execute(() -> {
             try {
                 long loadMs = model.load();
                 if (loadMs > 0) android.util.Log.i("TransCrypting", "Nemotron preload: " + loadMs + "ms");
@@ -955,13 +954,29 @@ public final class MainActivity extends Activity {
         });
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshModel();
+        refreshRecording();
+    }
+
+    private boolean hasModel() {
+        return model.installed() || PixelBoardNemotron.available(this);
+    }
+
     private void downloadModel() {
         if (state != State.IDLE) return;
+        if (hasModel()) {
+            refreshModel();
+            refreshRecording();
+            return;
+        }
         File pending = resourcesParent == Page.RECORDING ? selected : null;
         state = State.DOWNLOADING;
         renderState();
         showProgress("Descargando modelo", 0);
-        modelOperation = MODEL_WORKER.submit(() -> {
+        modelOperation = Nemotron.WORKER.submit(() -> {
             try {
                 model.install(percent -> post(() -> showProgress("Descargando modelo", percent)));
                 post(() -> {
@@ -1028,7 +1043,7 @@ public final class MainActivity extends Activity {
                 post(() -> {
                     finishOperation("", false);
                     openRecording(wav);
-                    if (model.installed()) transcribeSelected();
+                    transcribeSelected();
                 });
             } catch (IOException | RuntimeException error) {
                 post(() -> {
@@ -1065,7 +1080,9 @@ public final class MainActivity extends Activity {
     }
 
     private void transcribeSelected() {
-        if (state != State.IDLE || selected == null || !model.installed()) return;
+        if (state != State.IDLE || selected == null) return;
+        boolean localModel = model.installed();
+        if (!localModel && !PixelBoardNemotron.available(this)) return;
         File wav = selected;
         stopPlayback();
         state = State.TRANSCRIBING;
@@ -1073,10 +1090,11 @@ public final class MainActivity extends Activity {
         renderState();
         showProgress(model.loaded() ? "Transcribiendo en el teléfono" : "Preparando Nemotron", 0);
         long started = SystemClock.elapsedRealtime();
-        modelOperation = MODEL_WORKER.submit(() -> {
+        modelOperation = Nemotron.WORKER.submit(() -> {
             try {
-                Nemotron.Transcription result = model.transcribe(wav,
-                        percent -> post(() -> showProgress("Transcribiendo en el teléfono", percent)));
+                Nemotron.Progress progress = percent -> post(() -> showProgress("Transcribiendo en el teléfono", percent));
+                Nemotron.Transcription result = localModel ? model.transcribe(wav, progress)
+                        : PixelBoardNemotron.transcribe(getApplicationContext(), wav, progress);
                 File destination = textFile(wav);
                 File temporary = partialTextFile(destination);
                 Files.write(temporary.toPath(), result.text().getBytes(StandardCharsets.UTF_8));
@@ -1114,15 +1132,18 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshModel() {
-        boolean installed = model.installed();
+        boolean local = model.installed();
+        boolean shared = !local && PixelBoardNemotron.available(this);
         String status = "Descarga de 672 MB";
-        if (installed) {
+        if (local) {
             status = model.loaded() ? "Cargado · listo sin conexión"
                     : modelPreloading ? "Preparando Nemotron…" : "Instalado · disponible sin conexión";
+        } else if (shared) {
+            status = "Disponible sin conexión desde PixelBoard";
         }
         modelStatus.setText(status);
-        modelStatus.setTextColor(installed ? accent : MUTED);
-        download.setVisibility(installed ? View.GONE : View.VISIBLE);
+        modelStatus.setTextColor(local || shared ? accent : MUTED);
+        download.setVisibility(local || shared ? View.GONE : View.VISIBLE);
     }
 
     private void refreshLibrary() {
@@ -1253,7 +1274,7 @@ public final class MainActivity extends Activity {
                 setStatus(transcriptionStatus, "No se pudo abrir la transcripción guardada.", true);
             }
         }
-        boolean installed = model.installed();
+        boolean installed = hasModel();
         copy.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
         transcribe.setText(file.isFile() ? "Repetir" : "Transcribir");
         transcribe.setVisibility(installed ? View.VISIBLE : View.GONE);
