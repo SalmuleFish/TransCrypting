@@ -33,8 +33,9 @@ public final class NemotronDictationService extends Service {
     private static final int READY = 1;
     private static final int RESULT = 2;
     private static final int ERROR = 3;
-    private static final int MAX_PCM_BYTES = WavRecorder.SAMPLE_RATE * 2 * 60;
-    private static final long CAPTURE_TIMEOUT_MS = 65_000;
+    private static final int MAX_CAPTURE_SECONDS = 5 * 60;
+    private static final int MAX_PCM_BYTES = WavRecorder.SAMPLE_RATE * 2 * MAX_CAPTURE_SECONDS;
+    private static final long CAPTURE_TIMEOUT_MS = (MAX_CAPTURE_SECONDS + 5) * 1000L;
 
     private final ExecutorService captureWorker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper(), this::handleRequest);

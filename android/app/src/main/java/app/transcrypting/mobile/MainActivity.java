@@ -69,6 +69,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 
 import io.noties.markwon.AbstractMarkwonPlugin;
 import io.noties.markwon.LinkResolverDef;
@@ -96,6 +97,13 @@ public final class MainActivity extends Activity {
     private enum State { IDLE, DOWNLOADING, RECORDING, SAVING, IMPORTING, TRANSCRIBING }
     private enum Page { LIBRARY, CAPTURE, RECORDING, RESOURCES }
     private enum RecordingTab { AUDIO, TRANSCRIPT, CHAT }
+    private enum ChatModel {
+        GEMINI("Gemini Nano Fast"), LOCAL("LFM 2.5 350M"), DEEPSEEK("DeepSeek Flash");
+
+        final String label;
+
+        ChatModel(String label) { this.label = label; }
+    }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService chatWorker = Executors.newSingleThreadExecutor();
@@ -113,6 +121,11 @@ public final class MainActivity extends Activity {
     private int recordingScroll;
     private int chatRequest;
     private boolean asking;
+    private ChatModel chatModel;
+    private boolean localChatAvailable;
+    private boolean checkingGemini;
+    private GeminiNano.Status geminiStatus = new GeminiNano.Status(false, "Comprobando Gemini Nano Fast…");
+    private Future<?> questionOperation;
     private boolean chatScrollPending;
     private Markwon markdown;
     private Future<?> modelOperation;
@@ -158,6 +171,8 @@ public final class MainActivity extends Activity {
     private TextView microphoneStatus;
     private TextView transcriptionStatus;
     private TextView keyStatus;
+    private TextView localTextStatus;
+    private TextView geminiStatusText;
     private TextView chatIntro;
     private TextView audioStatus;
     private TextView chatStatus;
@@ -266,8 +281,8 @@ public final class MainActivity extends Activity {
         setIcon(delete, R.drawable.ic_trash, ERROR);
         delete.setOnClickListener(view -> confirmDeleteRecording());
         header.addView(delete, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        chatSettings = button("Clave", false);
-        chatSettings.setOnClickListener(view -> editDeepSeekKey());
+        chatSettings = button("Modelo", false);
+        chatSettings.setOnClickListener(view -> chooseChatModel());
         header.addView(chatSettings);
 
         librarySearch = field("Buscar por fecha o estado", InputType.TYPE_CLASS_TEXT);
@@ -448,13 +463,7 @@ public final class MainActivity extends Activity {
         LinearLayout transcriptHeader = new LinearLayout(this);
         transcriptHeader.setGravity(Gravity.END);
         copy = button("Copiar", false);
-        copy.setOnClickListener(view -> {
-            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-            clipboard.setPrimaryClip(ClipData.newPlainText("Transcripción", transcript.getText()));
-            if (Build.VERSION.SDK_INT < 33) {
-                Toast.makeText(this, "Texto copiado", Toast.LENGTH_SHORT).show();
-            }
-        });
+        copy.setOnClickListener(view -> copyText("Transcripción", transcript.getText()));
         transcriptHeader.addView(copy);
         reading.addView(transcriptHeader);
         transcriptionStatus = statusLabel();
@@ -492,18 +501,23 @@ public final class MainActivity extends Activity {
 
         LinearLayout textCard = card();
         resourcesPage.addView(textCard, spaced(16));
-        textCard.addView(label("Modelo de texto", 14, MUTED, true));
-        textCard.addView(label("DeepSeek Flash", 26, INK, true), spaced(4));
+        textCard.addView(label("Modelos de texto", 14, MUTED, true));
+        textCard.addView(label(ChatModel.GEMINI.label, 26, INK, true), spaced(4));
+        geminiStatusText = statusLabel();
+        textCard.addView(geminiStatusText, spaced(8));
+        textCard.addView(label(ChatModel.DEEPSEEK.label, 22, INK, true), spaced(20));
         keyStatus = statusLabel();
         textCard.addView(keyStatus, spaced(8));
         Button configureKey = button("Configurar clave", false);
         configureKey.setOnClickListener(view -> editDeepSeekKey());
         textCard.addView(configureKey, spaced(12));
+        textCard.addView(label(ChatModel.LOCAL.label, 22, INK, true), spaced(20));
+        localTextStatus = statusLabel();
+        textCard.addView(localTextStatus, spaced(8));
     }
 
     private void createChatPage() {
-        chatIntro = label("Al preguntar, DeepSeek Flash recibe esta transcripción y los mensajes del chat.",
-                14, MUTED, false);
+        chatIntro = label("", 14, MUTED, false);
         chatIntro.setPadding(dp(4), 0, dp(4), dp(4));
         chatPage.addView(chatIntro);
         chatMessages = column();
@@ -530,6 +544,62 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams sendLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
         sendLayout.setMarginStart(dp(8));
         chatControls.addView(send, sendLayout);
+    }
+
+    private void refreshChatModel() {
+        localChatAvailable = PixelBoardNemotron.textAvailable(this);
+        String savedModel = getPreferences(MODE_PRIVATE).getString("chat_model", "");
+        chatModel = switch (savedModel) {
+            case "GEMINI" -> ChatModel.GEMINI;
+            case "LOCAL" -> ChatModel.LOCAL;
+            case "DEEPSEEK" -> ChatModel.DEEPSEEK;
+            default -> localChatAvailable && !asking ? ChatModel.LOCAL
+                    : chatModel == null ? ChatModel.DEEPSEEK : chatModel;
+        };
+        setStatus(localTextStatus, localChatAvailable
+                ? "Disponible sin conexión desde PixelBoard"
+                : "Actualiza PixelBoard y descarga LFM en Dictado por voz local.", false);
+        if (chatModel == ChatModel.GEMINI || page == Page.RESOURCES) refreshGeminiStatus();
+        renderChatControls();
+    }
+
+    private void refreshGeminiStatus() {
+        setStatus(geminiStatusText, geminiStatus.message(), false);
+        if (checkingGemini || asking) return;
+        checkingGemini = true;
+        chatWorker.execute(() -> {
+            GeminiNano.Status result;
+            try {
+                result = GeminiNano.status();
+            } catch (IOException error) {
+                result = new GeminiNano.Status(false, error.getMessage());
+            }
+            GeminiNano.Status status = result;
+            post(() -> {
+                checkingGemini = false;
+                geminiStatus = status;
+                setStatus(geminiStatusText, status.message(), false);
+                renderChatControls();
+            });
+        });
+    }
+
+    private void chooseChatModel() {
+        refreshChatModel();
+        String[] options = {ChatModel.GEMINI.label + " · AICore", ChatModel.LOCAL.label + " · Sin conexión",
+                ChatModel.DEEPSEEK.label + " · API"};
+        new AlertDialog.Builder(this)
+                .setTitle("Modelo del chat")
+                .setSingleChoiceItems(options, chatModel.ordinal(), (dialog, which) -> {
+                    chatModel = ChatModel.values()[which];
+                    getPreferences(MODE_PRIVATE).edit().putString("chat_model", chatModel.name()).apply();
+                    if (chatModel == ChatModel.GEMINI) refreshGeminiStatus();
+                    finishQuestion("");
+                    dialog.dismiss();
+                })
+                .setNeutralButton("Clave de DeepSeek", (dialog, which) -> editDeepSeekKey())
+                .setNegativeButton("Cerrar", null)
+                .show();
     }
 
     private void refreshDeepSeekKey() {
@@ -584,27 +654,43 @@ public final class MainActivity extends Activity {
         if (question.isEmpty()) return;
         String text = transcript.getText().toString();
         List<DeepSeek.Turn> history = new ArrayList<>(chatHistory);
+        ChatModel model = chatModel;
+        if (!canAskWith(model)) return;
+        if (model == ChatModel.LOCAL && question.length() > TranscriptQuestion.MAX_QUESTION_CHARS) {
+            questionInput.setError("Escribe una pregunta de hasta " + TranscriptQuestion.MAX_QUESTION_CHARS + " caracteres.");
+            return;
+        }
         int request = ++chatRequest;
         asking = true;
         renderChatControls();
         questionInput.setText("");
         hideKeyboard(questionInput);
-        TextView pending = addChatMessage(question, true);
-        TextView response = addChatMessage("", false);
+        TextView pending = addChatMessage(question, true, model);
+        TextView response = addChatMessage("", false, model);
         ((View) response.getParent()).setVisibility(View.GONE);
-        setStatus(chatStatus, "Consultando a DeepSeek Flash…", false);
+        setStatus(chatStatus, "Consultando a " + model.label + "…", false);
         scrollChatToEnd();
-        chatWorker.execute(() -> {
+        questionOperation = chatWorker.submit(() -> {
             try {
-                String key = DeepSeek.readKey(this);
-                String answer = DeepSeek.ask(key, text, history, question, partial -> post(() -> {
+                Consumer<String> update = partial -> post(() -> {
                     if (request != chatRequest) return;
                     if (chatStatus.getVisibility() == View.VISIBLE) setStatus(chatStatus, "", false);
                     renderAnswer(response, partial);
-                }));
+                });
+                String answer = switch (model) {
+                    case GEMINI -> GeminiNano.ask(text, history, question, update);
+                    case LOCAL -> PixelBoardNemotron.ask(this, TranscriptQuestion.prompt(text, history, question), update);
+                    case DEEPSEEK -> DeepSeek.ask(DeepSeek.readKey(this), text, history, question, update);
+                };
                 post(() -> {
                     if (request != chatRequest) return;
                     chatHistory.add(new DeepSeek.Turn(question, answer));
+                    Button copyAnswer = button("Copiar", false);
+                    copyAnswer.setContentDescription("Copiar respuesta");
+                    copyAnswer.setOnClickListener(view -> copyText("Respuesta", answer));
+                    LinearLayout.LayoutParams copyLayout = spaced(8);
+                    copyLayout.width = LayoutParams.WRAP_CONTENT;
+                    ((LinearLayout) response.getParent()).addView(copyAnswer, copyLayout);
                     renderAnswer(response, answer);
                     finishQuestion("");
                 });
@@ -622,7 +708,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private TextView addChatMessage(String text, boolean fromUser) {
+    private TextView addChatMessage(String text, boolean fromUser, ChatModel model) {
         LinearLayout message = card();
         LinearLayout.LayoutParams layout = spaced(12);
         if (fromUser) {
@@ -631,7 +717,7 @@ public final class MainActivity extends Activity {
             layout.gravity = Gravity.END;
             layout.setMarginStart(dp(56));
         } else {
-            message.addView(label("DeepSeek Flash", 14, accent, true));
+            message.addView(label(model.label, 14, accent, true));
         }
         TextView content = label(text, 16, fromUser ? Color.BLACK : INK, false);
         content.setTextIsSelectable(true);
@@ -639,6 +725,14 @@ public final class MainActivity extends Activity {
         message.addView(content, spaced(fromUser ? 0 : 4));
         chatMessages.addView(message, layout);
         return content;
+    }
+
+    private void copyText(String label, CharSequence text) {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text));
+        if (Build.VERSION.SDK_INT < 33) {
+            Toast.makeText(this, "Texto copiado", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void renderAnswer(TextView response, String text) {
@@ -672,11 +766,31 @@ public final class MainActivity extends Activity {
 
     private void renderChatControls() {
         boolean hasTranscript = copy.getVisibility() == View.VISIBLE;
-        chatIntro.setText(hasTranscript
-                ? "Al preguntar, DeepSeek Flash recibe esta transcripción y los mensajes del chat."
-                : "El chat estará disponible cuando esta grabación tenga una transcripción.");
-        setEnabled(questionInput, hasTranscript && !asking);
-        setEnabled(send, hasTranscript && !asking);
+        String intro;
+        if (!hasTranscript) {
+            intro = "El chat estará disponible cuando esta grabación tenga una transcripción.";
+        } else {
+            intro = switch (chatModel == null ? ChatModel.DEEPSEEK : chatModel) {
+                case DEEPSEEK -> "Al preguntar, DeepSeek Flash recibe esta transcripción y los mensajes del chat.";
+                case GEMINI -> geminiStatus.available()
+                        ? "Gemini Nano Fast · Sin conexión. La transcripción queda en el teléfono."
+                        : geminiStatus.message();
+                case LOCAL -> localChatAvailable
+                        ? "LFM 2.5 350M · Sin conexión. " + (transcript.length() > TranscriptQuestion.MAX_TRANSCRIPT_CHARS
+                            ? "LFM consulta fragmentos de esta transcripción." : "La transcripción queda en el teléfono.")
+                        : "Actualiza PixelBoard y descarga LFM en Dictado por voz local.";
+            };
+        }
+        chatIntro.setText(intro);
+        boolean canAsk = hasTranscript && !asking && canAskWith(chatModel);
+        setEnabled(questionInput, canAsk);
+        setEnabled(send, canAsk);
+        setEnabled(chatSettings, !asking);
+    }
+
+    private boolean canAskWith(ChatModel model) {
+        return model == ChatModel.DEEPSEEK || (model == ChatModel.LOCAL && localChatAvailable)
+                || (model == ChatModel.GEMINI && geminiStatus.available());
     }
 
     private void finishQuestion(String error) {
@@ -703,6 +817,7 @@ public final class MainActivity extends Activity {
 
     private void clearChat() {
         chatRequest++;
+        if (questionOperation != null) questionOperation.cancel(true);
         chatHistory.clear();
         chatMessages.removeAllViews();
         questionInput.setText("");
@@ -755,7 +870,10 @@ public final class MainActivity extends Activity {
             }
         }
         renderState();
-        if (page == Page.RESOURCES) refreshDeepSeekKey();
+        if (page == Page.RESOURCES) {
+            refreshDeepSeekKey();
+            refreshChatModel();
+        }
         screen.scrollTo(0, 0);
         screen.post(() -> {
             if (page != destination) return;
@@ -801,7 +919,10 @@ public final class MainActivity extends Activity {
             tab.setBackground(interactiveBackground(active ? accent : SURFACE, 13));
         }
         if (showingAudio) loadWaveform();
-        if (showingChat) scrollChatToEnd();
+        if (showingChat) {
+            refreshChatModel();
+            scrollChatToEnd();
+        }
     }
 
     private void openResources() {
@@ -959,6 +1080,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         refreshModel();
         refreshRecording();
+        if (isChatVisible() || page == Page.RESOURCES) refreshChatModel();
     }
 
     private boolean hasModel() {

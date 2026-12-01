@@ -14,7 +14,7 @@ Grabadora nativa con transcripción local en español mediante Nemotron Labs Uni
 
 La app guarda el audio WAV y las transcripciones en su almacenamiento privado. Después de la descarga inicial, la app carga Nemotron en segundo plano al abrirse y lo reutiliza mientras su proceso siga activo. Puedes grabar y transcribir sin conexión. Esta versión usa CPU y genera el texto al terminar la grabación.
 
-Para hacer preguntas sobre una grabación transcrita, abre **Chat** en el detalle. Puedes guardar tu clave de DeepSeek desde **Clave** o **Recursos**. El chat usa DeepSeek Flash por internet y muestra las respuestas con Markdown conforme llegan. Al enviar una pregunta, se comparte el texto de esa transcripción y el historial del chat con DeepSeek.
+Para hacer preguntas sobre una grabación transcrita, abre **Chat** en el detalle y toca **Modelo**. **Gemini Nano Fast** usa el modelo Preview Fast que ya esté disponible en AICore. La transcripción se procesa en el teléfono. Si supera el contexto disponible, Recorder usa fragmentos relacionados con la pregunta. **LFM 2.5 350M** usa el modelo local compartido por PixelBoard. **DeepSeek Flash** envía la transcripción y el historial del chat a la API y requiere una clave, que puedes guardar en **Recursos**. El chat muestra las respuestas con Markdown conforme llegan.
 
 Al terminar, la pantalla muestra la duración del audio, el tiempo total de transcripción y cuánto de ese tiempo tomó cargar Nemotron. Usa **Repetir** en una grabación para volver a medir con el mismo audio.
 
